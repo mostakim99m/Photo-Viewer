@@ -1,0 +1,59 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <!-- .NET 8: the runtime Windows App SDK 1.8 is tested with most. -->
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <!-- .NET 8 support ended Nov 2026; the build still works, this only hides the reminder. -->
+    <CheckEolTargetFramework>false</CheckEolTargetFramework>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <RootNamespace>PhotoViewer</RootNamespace>
+    <AssemblyName>PhotoViewer</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\AppIcon.ico</ApplicationIcon>
+    <Platforms>x64;ARM64</Platforms>
+    <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
+    <UseWinUI>true</UseWinUI>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+
+    <!-- Unpackaged, self-contained: the .exe runs without installing the Windows App SDK runtime -->
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <SelfContained>true</SelfContained>
+    <!-- Generates resources.pri / .xbf for the XAML UI. Without this an unpackaged
+         build made outside Visual Studio closes immediately on start. -->
+    <EnableMsixTooling>true</EnableMsixTooling>
+
+    <!-- English only: don't ship .NET satellite resources for other languages -->
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+
+    <Version>1.2.0</Version>
+    <Product>Photo Viewer</Product>
+    <Authors>Mostakim Alam</Authors>
+    <Company>Mostakim Alam</Company>
+    <Copyright>© 2026 Mostakim Alam</Copyright>
+    <Description>Photo Viewer — developed by Mostakim Alam</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Window / taskbar icon, loaded at runtime -->
+    <Content Include="Assets\AppIcon.ico" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.251106002" />
+  </ItemGroup>
+
+  <!-- Windows App SDK ships translated .mui files for ~90 languages (one folder each).
+       The app UI is English, so keep only en-us and drop the rest from the publish output
+       (this also keeps them out of the single-file exe). -->
+  <Target Name="RemoveExtraMuiLanguages" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <_ExtraMuiFile Include="@(ResolvedFileToPublish)"
+                     Condition="'%(Extension)' == '.mui' And !$([System.String]::Copy('%(RelativePath)').ToLowerInvariant().StartsWith('en-us'))" />
+      <ResolvedFileToPublish Remove="@(_ExtraMuiFile)" />
+    </ItemGroup>
+  </Target>
+
+</Project>
