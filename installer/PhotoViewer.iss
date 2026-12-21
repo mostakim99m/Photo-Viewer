@@ -13,6 +13,9 @@
 ; Never change the AppId: Windows uses it to recognise updates and to uninstall.
 #define AppGuid "{{FBDBFEB8-E5DE-4E33-B839-482FB7452E52}"
 #define Publisher "Mostakim Alam"
+; Shared runtimes the app uses; downloaded and installed only when missing.
+#define DotNetUrl "https://aka.ms/dotnet/10.0/windowsdesktop-runtime-win-x64.exe"
+#define WinAppRtUrl "https://aka.ms/windowsappsdk/1.8/latest/windowsappruntimeinstall-x64.exe"
 
 [Setup]
 AppId={#AppGuid}
@@ -126,3 +129,73 @@ Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags
 
 [UninstallDelete]
 Type: files; Name: "{app}\crash.log"
+
+[Code]
+{ .NET 10 Desktop Runtime present? }
+function NeedsDotNet(): Boolean;
+var
+  F: TFindRec;
+begin
+  Result := True;
+  if FindFirst(ExpandConstant('{commonpf64}\dotnet\shared\Microsoft.WindowsDesktop.App\10.*'), F) then
+  begin
+    Result := False;
+    FindClose(F);
+  end;
+end;
+
+{ Windows App Runtime 1.8 (x64) registered for this user? }
+function NeedsWinAppRuntime(): Boolean;
+var
+  Code: Integer;
+begin
+  Result := True;
+  if Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+    '-NoProfile -NonInteractive -Command "if (Get-AppxPackage -Name ''Microsoft.WindowsAppRuntime.1.8'' | Where-Object { $_.Architecture -eq ''X64'' }) { exit 0 } else { exit 1 }"',
+    '', SW_HIDE, ewWaitUntilTerminated, Code) then
+    Result := Code <> 0;
+end;
+
+{ Runs before the files are copied, in normal and silent installs alike.
+  A non-empty result stops the setup with that message. }
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Code: Integer;
+begin
+  Result := '';
+  if NeedsDotNet() then
+  begin
+    WizardForm.PreparingLabel.Caption := 'Downloading the .NET 10 Desktop Runtime...';
+    try
+      DownloadTemporaryFile('{#DotNetUrl}', 'dotnet-desktop-10.exe', '', nil);
+    except
+      Result := 'The .NET 10 Desktop Runtime could not be downloaded. Check the internet connection and run the setup again.';
+      Exit;
+    end;
+    WizardForm.PreparingLabel.Caption := 'Installing the .NET 10 Desktop Runtime...';
+    { It installs for all users, so Windows asks for permission (UAC). }
+    if not ShellExec('runas', ExpandConstant('{tmp}\dotnet-desktop-10.exe'), '/install /quiet /norestart', '',
+      SW_SHOW, ewWaitUntilTerminated, Code) or ((Code <> 0) and (Code <> 3010) and (Code <> 1638)) then
+    begin
+      Result := 'The .NET 10 Desktop Runtime could not be installed (code ' + IntToStr(Code) + '). Photo Viewer needs it to run.';
+      Exit;
+    end;
+  end;
+  if NeedsWinAppRuntime() then
+  begin
+    WizardForm.PreparingLabel.Caption := 'Downloading the Windows App Runtime...';
+    try
+      DownloadTemporaryFile('{#WinAppRtUrl}', 'windowsappruntime-1.8.exe', '', nil);
+    except
+      Result := 'The Windows App Runtime could not be downloaded. Check the internet connection and run the setup again.';
+      Exit;
+    end;
+    WizardForm.PreparingLabel.Caption := 'Installing the Windows App Runtime...';
+    if not Exec(ExpandConstant('{tmp}\windowsappruntime-1.8.exe'), '--quiet', '', SW_HIDE, ewWaitUntilTerminated, Code)
+      or (Code <> 0) then
+    begin
+      Result := 'The Windows App Runtime could not be installed (code ' + IntToStr(Code) + '). Photo Viewer needs it to run.';
+      Exit;
+    end;
+  end;
+end;

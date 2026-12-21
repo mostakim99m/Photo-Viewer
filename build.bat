@@ -29,16 +29,11 @@ set "PROJDIR=PhotoViewer"
 set "OUT=publish"
 set "EXE=PhotoViewer.exe"
 
-rem --- 3. Choose the output style --------------------------------------------
-echo.
-echo  How should %APPNAME% be built?
-echo.
-echo    1 = Single exe file   one file, about 80-100 MB; first start is a bit slower
-echo    2 = Folder            exe + many runtime files; fastest start
-echo.
-choice /c 12 /n /m " Press 1 or 2: "
+rem The app uses the shared .NET 10 Desktop Runtime and Windows App Runtime 1.8
+rem (installed with the .NET SDK / by the installer), so the build is a small folder.
 set "EXTRA="
-if errorlevel 2 goto :build
+
+:build
 set "EXTRA=-p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:IncludeAllContentForSelfExtract=true"
 
 :build

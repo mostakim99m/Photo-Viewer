@@ -89,9 +89,7 @@ jobs:
       - name: Set up .NET
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: |
-            8.0.x
-            10.0.x
+          dotnet-version: 10.0.x
 
       - name: Read version
         id: ver
@@ -102,7 +100,7 @@ jobs:
           "version=$v" >> $env:GITHUB_OUTPUT
           Write-Host "Photo Viewer $v"
 
-      - name: Build the app (folder, x64, self-contained)
+      - name: Build the app (folder, x64, uses the shared .NET 10 and Windows App runtimes)
         run: |
           dotnet publish PhotoViewer\PhotoViewer.csproj -c Release -r win-x64 -p:Platform=x64 -p:DebugType=none -o publish --nologo
           if ($LASTEXITCODE -ne 0) { exit 1 }
@@ -129,6 +127,30 @@ jobs:
           & $iscc /Qp "/DAppVersion=${{ steps.ver.outputs.version }}" installer\PhotoViewer.iss
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
+      - name: Check the runtime download links used by the installer
+        run: |
+          foreach ($u in "https://aka.ms/dotnet/10.0/windowsdesktop-runtime-win-x64.exe",
+                         "https://aka.ms/windowsappsdk/1.8/latest/windowsappruntimeinstall-x64.exe") {
+            $r = Invoke-WebRequest -Uri $u -Method Head -MaximumRedirection 10 -UseBasicParsing
+            "{0}  ->  {1} ({2:N1} MB)" -f $u, $r.StatusCode, ([double]$r.Headers['Content-Length'][0] / 1MB)
+            if ($r.StatusCode -ne 200) { Write-Error "Broken link: $u"; exit 1 }
+          }
+
+      - name: Test the installer on this clean Windows (installs the runtimes, then starts the app)
+        run: |
+          $setup = Get-ChildItem dist\PhotoViewerSetup-*.exe | Select-Object -First 1
+          $p = Start-Process $setup.FullName -ArgumentList "/VERYSILENT", "/CURRENTUSER", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=setup.log" -PassThru -Wait
+          Get-Content setup.log -Tail 15
+          if ($p.ExitCode -ne 0) { Write-Error "Setup failed with code $($p.ExitCode)"; exit 1 }
+          $exe = "$env:LOCALAPPDATA\Programs\Photo Viewer\PhotoViewer.exe"
+          if (-not (Test-Path $exe)) { Write-Error "Not installed at $exe"; exit 1 }
+          $app = Start-Process $exe -PassThru
+          Start-Sleep -Seconds 20
+          $app.Refresh()
+          if ($app.HasExited) { Write-Error "Photo Viewer closed right after starting (code $($app.ExitCode))"; exit 1 }
+          "Running: '$($app.MainWindowTitle)', {0:N0} MB" -f ($app.WorkingSet64 / 1MB)
+          Stop-Process -Id $app.Id -Force
+
       - name: Upload the files
         uses: actions/upload-artifact@v4
         with:
@@ -152,7 +174,7 @@ jobs:
             - **PhotoViewerSetup-${{ steps.ver.outputs.version }}.exe** — installer (just for you without admin rights, or for all users). Adds Photo Viewer to "Open with" and Default apps.
             - **PhotoViewer-Portable-${{ steps.ver.outputs.version }}.zip** — unzip anywhere and run `PhotoViewer\PhotoViewer.exe`; `register-open-with.bat` adds it to "Open with".
 
-            Windows 10 (1809+) / 11, x64. No extra runtime needed.
+            Windows 10 (1809+) / 11, x64. Uses the free .NET 10 Desktop Runtime and Windows App Runtime 1.8: the installer adds them if they are missing; for the portable version see `README.txt`.
             Windows SmartScreen may warn because the app is not code-signed: *More info › Run anyway*.
           files: |
             dist/PhotoViewerSetup-*.exe

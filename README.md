@@ -19,10 +19,10 @@ Get the latest version from **[Releases](https://github.com/mostakim99m/Photo-Vi
 
 | File | Description |
 |---|---|
-| `PhotoViewerSetup-x.y.z.exe` | Installer — current user or all users |
+| `PhotoViewerSetup-x.y.z.exe` | Installer — current user or all users; adds the runtimes below if they are missing |
 | `PhotoViewer-Portable-x.y.z.zip` | Portable — unzip and run `PhotoViewer.exe`; `register-open-with.bat` adds it to *Open with* |
 
-Requires Windows 10 (1809+) or 11, x64.
+Requires Windows 10 (1809+) or 11, x64, with the free [.NET 10 Desktop Runtime](https://aka.ms/dotnet/10.0/windowsdesktop-runtime-win-x64.exe) and [Windows App Runtime 1.8](https://aka.ms/windowsappsdk/1.8/latest/windowsappruntimeinstall-x64.exe).
 
 > Windows SmartScreen may warn on first run because the app is not code-signed: choose **More info › Run anyway**.
 
