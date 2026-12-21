@@ -147,11 +147,13 @@ jobs:
           name: Photo Viewer ${{ steps.ver.outputs.version }}
           overwrite_files: true
           body: |
-            **PhotoViewerSetup-${{ steps.ver.outputs.version }}.exe** - installer (just for you without admin rights, or for all users). Adds Photo Viewer to "Open with" and Default apps.
-            **PhotoViewer-Portable-${{ steps.ver.outputs.version }}.zip** - unzip anywhere and run `PhotoViewer\PhotoViewer.exe`; `register-open-with.bat` adds it to "Open with".
+            A fast, modern photo viewer for Windows with a gallery, editor, slideshow and photo details.
+
+            - **PhotoViewerSetup-${{ steps.ver.outputs.version }}.exe** — installer (just for you without admin rights, or for all users). Adds Photo Viewer to "Open with" and Default apps.
+            - **PhotoViewer-Portable-${{ steps.ver.outputs.version }}.zip** — unzip anywhere and run `PhotoViewer\PhotoViewer.exe`; `register-open-with.bat` adds it to "Open with".
 
             Windows 10 (1809+) / 11, x64. No extra runtime needed.
-            Windows SmartScreen may warn because the app is not code-signed: *More info > Run anyway*.
+            Windows SmartScreen may warn because the app is not code-signed: *More info › Run anyway*.
           files: |
             dist/PhotoViewerSetup-*.exe
             dist/PhotoViewer-Portable-*.zip
