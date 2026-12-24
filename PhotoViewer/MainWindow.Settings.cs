@@ -66,7 +66,7 @@ public sealed partial class MainWindow
         UpdateFolderSettingsVisibility();
         SettingsFolderList.ItemsSource = _folders;
         var version = typeof(MainWindow).Assembly.GetName().Version;
-        AboutVersion.Text = $"Photo Viewer {version?.ToString(3)}";
+        AboutVersion.Text = $"Photo Viewer {version?.ToString(2)}";
         _loadingSettings = false;
     }
 

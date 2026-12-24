@@ -30,7 +30,7 @@
     <!-- English only: don't ship .NET satellite resources for other languages -->
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
 
-    <Version>1.3.0</Version>
+    <Version>1.4</Version>
     <Product>Photo Viewer</Product>
     <Authors>Mostakim Alam</Authors>
     <Company>Mostakim Alam</Company>
