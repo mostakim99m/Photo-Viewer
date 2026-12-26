@@ -140,10 +140,13 @@ namespace PhotoViewer
                 var dv = new DrawingVisual();
                 using (var dc = dv.RenderOpen())
                 {
-                    dc.DrawGeometry(null, new Pen(Brushes.Black, 2) { LineJoin = PenLineJoin.Round }, g);
+                    // drawn at about 70%, around the hot spot: full size looked larger than Windows' own pointers
+                    dc.PushTransform(new ScaleTransform(0.7, 0.7, 16, 18));
+                    dc.DrawGeometry(null, new Pen(Brushes.Black, 2.3) { LineJoin = PenLineJoin.Round }, g);
                     dc.DrawGeometry(Brushes.White, null, g);
-                    var line = new Pen(new SolidColorBrush(Color.FromRgb(90, 90, 90)), 1);
+                    var line = new Pen(new SolidColorBrush(Color.FromRgb(90, 90, 90)), 1.3);
                     for (int i = 1; i < 4; i++) { double x = f[i, 0] - 0.1; dc.DrawLine(line, new Point(x, f[i, 1] + (grab ? 1 : 4)), new Point(x, 18)); }
+                    dc.Pop();
                 }
                 var rtb = new RenderTargetBitmap(n, n, 96, 96, PixelFormats.Pbgra32);
                 rtb.Render(dv);
