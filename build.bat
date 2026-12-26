@@ -1,85 +1,17 @@
 @echo off
+rem Builds out\PhotoViewer.exe with the C# compiler that ships with Windows (.NET Framework 4.8): no SDK needed.
 setlocal
 cd /d "%~dp0"
-title Photo Viewer - Build
-
-echo.
-echo  ===============================
-echo    Photo Viewer - Build
-echo  ===============================
-echo.
-
-rem --- 1. Check that the .NET 10 SDK is installed ---------------------------
-where dotnet >nul 2>nul
-if errorlevel 1 goto :nosdk
-dotnet --list-sdks | findstr /r /b "1[0-9]\." >nul
-if errorlevel 1 goto :nosdk
-
-rem --- 2. Pick the CPU type of this PC ---------------------------------------
-set "RID=win-x64"
-set "PLAT=x64"
-if /i "%PROCESSOR_ARCHITECTURE%"=="ARM64" (
-    set "RID=win-arm64"
-    set "PLAT=ARM64"
-)
-
-set "APPNAME=Photo Viewer"
-set "PROJ=PhotoViewer\PhotoViewer.csproj"
-set "PROJDIR=PhotoViewer"
-set "OUT=publish"
-set "EXE=PhotoViewer.exe"
-
-rem The app uses the shared .NET 10 Desktop Runtime and Windows App Runtime 1.8
-rem (installed with the .NET SDK / by the installer), so the build is a small folder.
-set "EXTRA="
-
-:build
-set "EXTRA=-p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:IncludeAllContentForSelfExtract=true"
-
-:build
-echo.
-echo  Building %APPNAME% for %PLAT% (first build downloads packages, may take a few minutes)...
-echo.
-if exist "%OUT%" rmdir /s /q "%OUT%"
-if exist "%PROJDIR%\obj" rmdir /s /q "%PROJDIR%\obj"
-if exist "%PROJDIR%\bin" rmdir /s /q "%PROJDIR%\bin"
-
-dotnet publish "%PROJ%" -c Release -r %RID% -p:Platform=%PLAT% -p:DebugType=none %EXTRA% -o "%OUT%" --nologo
-if errorlevel 1 goto :failed
-if not exist "%OUT%\%EXE%" goto :failed
-
-rem Safety net: remove leftover non-English language folders (only .mui translation files)
-for /d %%d in ("%OUT%\*-*") do (
-    if /i not "%%~nxd"=="en-us" if exist "%%~d\*.mui" rmdir /s /q "%%~d"
-)
-
-echo.
-echo  [OK] Build finished.
-echo       App: %~dp0%OUT%\%EXE%
-echo.
-echo  Tip: run register-open-with.bat once to add it to "Open with",
-echo       or make an installer with build-setup.bat.
-echo.
-choice /c YN /m " Start %APPNAME% now"
-if errorlevel 2 goto :end
-start "" "%~dp0%OUT%\%EXE%"
-goto :end
-
-:nosdk
-echo  [X] .NET 10 SDK not found.
-echo.
-echo      Install it from:  https://dotnet.microsoft.com/download/dotnet/10.0
-echo      (choose "SDK", Windows x64), then run build.bat again.
-echo.
-pause
-exit /b 1
-
-:failed
-echo.
-echo  [X] Build failed. Scroll up to see the first error message.
-echo.
-pause
-exit /b 1
-
-:end
-endlocal
+set "FW=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319"
+if not exist "%FW%\csc.exe" set "FW=%WINDIR%\Microsoft.NET\Framework\v4.0.30319"
+set /p VER=<VERSION
+if not exist out mkdir out
+> out\Version.cs echo [assembly: System.Reflection.AssemblyVersion("%VER%.0.0")] [assembly: System.Reflection.AssemblyFileVersion("%VER%.0.0")]
+"%FW%\csc.exe" /nologo /target:winexe /optimize+ /out:out\PhotoViewer.exe /win32icon:PhotoViewer\Assets\AppIcon.ico /win32manifest:PhotoViewer\app.manifest ^
+  /lib:"%FW%\WPF" /r:PresentationCore.dll /r:PresentationFramework.dll /r:WindowsBase.dll /r:System.Xaml.dll ^
+  /r:System.dll /r:System.Core.dll /r:System.Xml.dll /r:System.Web.Extensions.dll /r:Microsoft.VisualBasic.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll ^
+  PhotoViewer\*.cs out\Version.cs
+if errorlevel 1 (del out\Version.cs & exit /b 1)
+del out\Version.cs
+copy /y PhotoViewer\PhotoViewer.exe.config out\ >nul
+echo Built out\PhotoViewer.exe %VER%

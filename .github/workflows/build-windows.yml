@@ -1,17 +1,18 @@
 # Photo Viewer - build for Windows on GitHub Actions
 #
 # Runs on a real Windows machine and produces:
-#   PhotoViewerSetup-x.y.z.exe       (Inno Setup installer: just me, no admin - or all users)
-#   PhotoViewer-Portable-x.y.z.zip   (unzip anywhere and run PhotoViewer.exe)
+#   PhotoViewerSetup-x.y.exe       (Inno Setup installer: just me, no admin - or all users)
+#   PhotoViewer-Portable-x.y.zip   (unzip anywhere and run PhotoViewer.exe)
 #
 # How to start a build:
 #   - Actions tab > "Build Windows" > "Run workflow"
 #       -> files appear under the run's "Artifacts", and (with "Publish a Release" ticked,
-#          the default) a Release "vX.Y.Z" is created with the files attached.
+#          the default) a Release "vX.Y" is created with the files attached.
 #   - or upload a .zip of the updated source to the repo root -> unpacked, built, released
-#   - or push a tag like v1.2.1 -> same, Release included
+#   - or push a tag like v1.6 -> same, Release included
 #
-# The version comes from <Version> in PhotoViewer/PhotoViewer.csproj.
+# The version comes from the VERSION file (two parts: 1.5, 1.6 ... 1.9, 2.0).
+# Built with the C# compiler that ships with Windows (.NET Framework 4.8, already in Windows 10/11): build.bat.
 # Developed by Md Mostakim Alam
 
 name: Build Windows
@@ -20,7 +21,7 @@ on:
   workflow_dispatch:
     inputs:
       release:
-        description: "Publish a Release (vX.Y.Z from the .csproj) with the files"
+        description: "Publish a Release (vX.Y from VERSION) with the files"
         type: boolean
         default: true
   push:
@@ -51,9 +52,9 @@ jobs:
       - name: Unpack an uploaded source zip
         id: unzip
         env:
-          MARKER_FILE: "PhotoViewer.csproj"
-          MARKER_DEPTH: "1"
-          COPY_ITEMS: "PhotoViewer;installer/PhotoViewer.iss;build.bat;build-setup.bat;register-open-with.bat"
+          MARKER_FILE: "build.bat"
+          MARKER_DEPTH: "0"
+          COPY_ITEMS: "PhotoViewer;installer;build.bat;VERSION"
         run: |
           $zips = @(Get-ChildItem -File -Filter *.zip)
           if ($zips.Count -eq 0) { "done=false" >> $env:GITHUB_OUTPUT; exit 0 }
@@ -86,36 +87,23 @@ jobs:
           git push origin HEAD:${{ github.ref_name }}
           "done=true" >> $env:GITHUB_OUTPUT
 
-      - name: Set up .NET
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 10.0.x
-
       - name: Read version
         id: ver
         run: |
-          [xml]$proj = Get-Content "PhotoViewer\PhotoViewer.csproj"
-          $v = @($proj.Project.PropertyGroup | ForEach-Object { $_.Version } | Where-Object { $_ })[0]
-          if (-not $v) { Write-Error "No <Version> in PhotoViewer.csproj"; exit 1 }
+          $v = (Get-Content VERSION -Raw).Trim()
+          if ($v -notmatch '^\d+\.\d$') { Write-Error "VERSION must be like 1.5"; exit 1 }
           "version=$v" >> $env:GITHUB_OUTPUT
           Write-Host "Photo Viewer $v"
 
-      - name: Build the app (folder, x64, uses the shared .NET 10 and Windows App runtimes)
-        run: |
-          dotnet publish PhotoViewer\PhotoViewer.csproj -c Release -r win-x64 -p:Platform=x64 -p:DebugType=none -o publish --nologo
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          if (-not (Test-Path publish\PhotoViewer.exe)) { Write-Error "PhotoViewer.exe missing"; exit 1 }
-          # safety net: drop non-English .mui language folders
-          Get-ChildItem publish -Directory | Where-Object { $_.Name -match '^[a-z]{2,3}-' -and $_.Name -ne 'en-us' -and (Get-ChildItem $_.FullName -Filter *.mui) } | Remove-Item -Recurse -Force
-          "{0:N1} MB in publish" -f ((Get-ChildItem publish -Recurse | Measure-Object Length -Sum).Sum / 1MB)
-          Get-ChildItem publish -Recurse -File | Sort-Object Length -Descending | Select-Object -First 25 |
-            ForEach-Object { "{0,8:N2} MB  {1}" -f ($_.Length / 1MB), $_.FullName.Substring((Resolve-Path publish).Path.Length + 1) }
+      - name: Build PhotoViewer.exe (C# compiler that ships with Windows)
+        shell: cmd
+        run: build.bat
 
       - name: Make the portable zip
         run: |
           $v = "${{ steps.ver.outputs.version }}"
           New-Item -ItemType Directory -Force -Path dist\portable\PhotoViewer | Out-Null
-          Copy-Item -Recurse publish\* dist\portable\PhotoViewer\
+          Copy-Item out\PhotoViewer.exe, out\PhotoViewer.exe.config dist\portable\PhotoViewer\
           Copy-Item installer\portable\register-open-with.bat, installer\portable\README.txt dist\portable\PhotoViewer\
           Compress-Archive -Path dist\portable\PhotoViewer -DestinationPath "dist\PhotoViewer-Portable-$v.zip" -CompressionLevel Optimal
 
@@ -129,17 +117,7 @@ jobs:
           & $iscc /Qp "/DAppVersion=${{ steps.ver.outputs.version }}" installer\PhotoViewer.iss
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
-      - name: Check the runtime download links used by the installer
-        run: |
-          foreach ($u in "https://aka.ms/dotnet/10.0/windowsdesktop-runtime-win-x64.exe",
-                         "https://aka.ms/windowsappsdk/1.8/latest/windowsappruntimeinstall-x64.exe") {
-            try { $r = Invoke-WebRequest -Uri $u -Method Head -MaximumRedirection 10 -UseBasicParsing }
-            catch { Write-Error "Broken link: $u ($($_.Exception.Message))"; exit 1 }
-            "$u -> $($r.StatusCode) $($r.BaseResponse.RequestMessage.RequestUri)"
-            if ($r.StatusCode -ne 200) { Write-Error "Broken link: $u"; exit 1 }
-          }
-
-      - name: Test the installer on this clean Windows (installs the runtimes, then starts the app)
+      - name: Test the installer on this clean Windows (then starts the app, also with a photo)
         run: |
           $setup = Get-ChildItem dist\PhotoViewerSetup-*.exe | Select-Object -First 1
           $p = Start-Process $setup.FullName -ArgumentList "/VERYSILENT", "/CURRENTUSER", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=setup.log" -PassThru -Wait
@@ -147,12 +125,31 @@ jobs:
           if ($p.ExitCode -ne 0) { Write-Error "Setup failed with code $($p.ExitCode)"; exit 1 }
           $exe = "$env:LOCALAPPDATA\Programs\Photo Viewer\PhotoViewer.exe"
           if (-not (Test-Path $exe)) { Write-Error "Not installed at $exe"; exit 1 }
-          $app = Start-Process $exe -PassThru
-          Start-Sleep -Seconds 20
+          # a test photo: the viewer opens it, then the gallery opens without one
+          Add-Type -AssemblyName System.Drawing
+          $bmp = New-Object System.Drawing.Bitmap 1200, 800
+          $g = [System.Drawing.Graphics]::FromImage($bmp); $g.Clear([System.Drawing.Color]::SteelBlue); $g.Dispose()
+          $photo = "$env:RUNNER_TEMP\test.jpg"; $bmp.Save($photo, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+          $sw = [Diagnostics.Stopwatch]::StartNew()
+          $app = Start-Process $exe -ArgumentList "`"$photo`"" -PassThru
+          $app.WaitForInputIdle(15000) | Out-Null
+          "Window ready after {0:N0} ms" -f $sw.ElapsedMilliseconds
+          Start-Sleep -Seconds 6
           $app.Refresh()
+          $log = "$env:LOCALAPPDATA\PhotoViewer\crash.log"
+          if ($app.HasExited -and (Test-Path $log)) { Get-Content $log }
+          if ($app.HasExited) { Write-Error "Photo Viewer closed right after opening a photo (code $($app.ExitCode))"; exit 1 }
+          "Running: '$($app.MainWindowTitle)'"
+          if ($app.MainWindowTitle -notlike "test.jpg*") { Write-Error "the photo was not opened"; exit 1 }
+          Stop-Process -Id $app.Id -Force; Start-Sleep 2
+          $app = Start-Process $exe -PassThru
+          Start-Sleep -Seconds 10
+          $app.Refresh()
+          if ($app.HasExited -and (Test-Path $log)) { Get-Content $log }
           if ($app.HasExited) { Write-Error "Photo Viewer closed right after starting (code $($app.ExitCode))"; exit 1 }
           "Running: '$($app.MainWindowTitle)', {0:N0} MB" -f ($app.WorkingSet64 / 1MB)
           Stop-Process -Id $app.Id -Force
+          if (Test-Path $log) { Get-Content $log; Write-Error "crash.log was written"; exit 1 }
 
       - name: Upload the files
         uses: actions/upload-artifact@v4
@@ -172,12 +169,13 @@ jobs:
           name: Photo Viewer ${{ steps.ver.outputs.version }}
           overwrite_files: true
           body: |
-            A fast, modern photo viewer for Windows with a gallery, editor, slideshow and photo details.
+            A fast photo viewer for Windows with a gallery, editor, slideshow and photo details.
 
             - **PhotoViewerSetup-${{ steps.ver.outputs.version }}.exe** — installer (just for you without admin rights, or for all users). Adds Photo Viewer to "Open with" and Default apps.
             - **PhotoViewer-Portable-${{ steps.ver.outputs.version }}.zip** — unzip anywhere and run `PhotoViewer\PhotoViewer.exe`; `register-open-with.bat` adds it to "Open with".
 
-            Windows 10 (1809+) / 11, x64. Uses the free .NET 10 Desktop Runtime and Windows App Runtime 1.8: the installer adds them if they are missing; for the portable version see `README.txt`.
+            Windows 10 / 11. Nothing else to install: it uses the .NET Framework 4.8 that is part of Windows.
+            HEIC, WebP, AVIF and RAW photos open when their free Windows extensions are installed (Microsoft Store).
             Windows SmartScreen may warn because the app is not code-signed: *More info › Run anyway*.
           files: |
             dist/PhotoViewerSetup-*.exe
