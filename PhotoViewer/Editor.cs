@@ -16,8 +16,21 @@ namespace PhotoViewer
 {
     /// Everything changed in the editor. Never changed in place, so undo / redo is a list of states.
     /// The photo is turned Rotation degrees clockwise, then mirrored if FlipH; the crop (fractions 0..1) is in that view.
+    /// A pen or highlighter line, or a text, drawn on the photo. Points are fractions of the whole turned photo
+    /// (the same frame as the crop), so turning and cropping keep them in place; Size is a fraction of its shorter side.
+    sealed class Mark
+    {
+        public string Kind;            // pen, marker, text
+        public Color Color;
+        public double Size;
+        public List<Point> Points = new List<Point>();
+        public string Text;
+        public Mark Map(Func<Point, Point> f) { var m = (Mark)MemberwiseClone(); m.Points = Points.Select(f).ToList(); return m; }
+    }
+
     sealed class EditState
     {
+        public List<Mark> Marks = new List<Mark>();   // never changed in place: a change makes a new list
         public int Rotation; public bool FlipH;
         public double CropX, CropY, CropW = 1, CropH = 1;
         public int Brightness, Contrast, Saturation, Warmth;
@@ -26,15 +39,19 @@ namespace PhotoViewer
         public EditState Copy() { return (EditState)MemberwiseClone(); }
         public bool HasCrop { get { return CropX > 0.0005 || CropY > 0.0005 || CropW < 0.9995 || CropH < 0.9995; } }
         public bool HasColor { get { return Brightness != 0 || Contrast != 0 || Saturation != 0 || Warmth != 0 || Filter != "Original"; } }
-        public bool IsOriginal { get { return Rotation % 360 == 0 && !FlipH && !HasCrop && !HasColor; } }
+        public bool HasMarks { get { return Marks.Count > 0; } }
+        public bool IsOriginal { get { return Rotation % 360 == 0 && !FlipH && !HasCrop && !HasColor && !HasMarks; } }
 
         static int Norm(int d) { return ((d % 360) + 360) % 360; }
         static double R(double v) { return Math.Round(v, 9); }
 
-        public EditState RotateRight() { var s = Copy(); s.Rotation = Norm(Rotation + (FlipH ? 270 : 90)); s.CropX = R(1 - (CropY + CropH)); s.CropY = CropX; s.CropW = CropH; s.CropH = CropW; return s; }
-        public EditState RotateLeft() { var s = Copy(); s.Rotation = Norm(Rotation + (FlipH ? 90 : 270)); s.CropX = CropY; s.CropY = R(1 - (CropX + CropW)); s.CropW = CropH; s.CropH = CropW; return s; }
-        public EditState FlipHorizontal() { var s = Copy(); s.FlipH = !FlipH; s.CropX = R(1 - (CropX + CropW)); return s; }
-        public EditState FlipVertical() { var s = Copy(); s.FlipH = !FlipH; s.Rotation = Norm(Rotation + 180); s.CropY = R(1 - (CropY + CropH)); return s; }
+        public EditState RotateRight() { var s = MapMarks(p => new Point(1 - p.Y, p.X)); s.Rotation = Norm(Rotation + (FlipH ? 270 : 90)); s.CropX = R(1 - (CropY + CropH)); s.CropY = CropX; s.CropW = CropH; s.CropH = CropW; return s; }
+        public EditState RotateLeft() { var s = MapMarks(p => new Point(p.Y, 1 - p.X)); s.Rotation = Norm(Rotation + (FlipH ? 90 : 270)); s.CropX = CropY; s.CropY = R(1 - (CropX + CropW)); s.CropW = CropH; s.CropH = CropW; return s; }
+        public EditState FlipHorizontal() { var s = MapMarks(p => new Point(1 - p.X, p.Y)); s.FlipH = !FlipH; s.CropX = R(1 - (CropX + CropW)); return s; }
+        public EditState FlipVertical() { var s = MapMarks(p => new Point(p.X, 1 - p.Y)); s.FlipH = !FlipH; s.Rotation = Norm(Rotation + 180); s.CropY = R(1 - (CropY + CropH)); return s; }
+        public EditState MapMarks(Func<Point, Point> f) { var s = Copy(); s.Marks = Marks.Select(m => m.Map(f)).ToList(); return s; }
+        public EditState WithMark(Mark m) { var s = Copy(); s.Marks = new List<Mark>(Marks) { m }; return s; }
+        public EditState NoMarks() { var s = Copy(); s.Marks = new List<Mark>(); return s; }
         public EditState WithCrop(double x, double y, double w, double h) { var s = Copy(); s.CropX = R(x); s.CropY = R(y); s.CropW = R(w); s.CropH = R(h); return s; }
     }
 
@@ -139,6 +156,63 @@ namespace PhotoViewer
             return lut;
         }
 
+        /// Draws the marks on the finished picture. full: size of the whole turned photo; crop: the part kept.
+        public static BitmapSource Burn(BitmapSource img, List<Mark> marks, int fullW, int fullH, Int32Rect crop)
+        {
+            BitmapSource result = null; Exception error = null;
+            // WPF drawing needs an STA thread; saving runs on a worker
+            var t = new Thread(() =>
+            {
+                try
+                {
+                    var dv = new DrawingVisual();
+                    using (var dc = dv.RenderOpen())
+                    {
+                        dc.DrawImage(img, new Rect(0, 0, crop.Width, crop.Height));
+                        dc.PushClip(new RectangleGeometry(new Rect(0, 0, crop.Width, crop.Height)));
+                        DrawMarks(dc, marks, new Rect(-crop.X, -crop.Y, fullW, fullH));
+                        dc.Pop();
+                    }
+                    var rtb = new RenderTargetBitmap(crop.Width, crop.Height, 96, 96, PixelFormats.Pbgra32);
+                    rtb.Render(dv);
+                    var bgra = new FormatConvertedBitmap(rtb, PixelFormats.Bgra32, null, 0);
+                    bgra.Freeze();
+                    result = bgra;
+                }
+                catch (Exception e) { error = e; }
+            });
+            t.SetApartmentState(ApartmentState.STA);
+            t.Start(); t.Join();
+            if (error != null) throw error;
+            return result;
+        }
+
+        public static readonly Typeface TextFace = new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+
+        /// Draws marks into full, the rectangle the whole turned photo takes (the same for the preview and the saved file).
+        public static void DrawMarks(DrawingContext dc, IEnumerable<Mark> marks, Rect full)
+        {
+            double unit = Math.Min(full.Width, full.Height);
+            foreach (var m in marks)
+            {
+                if (m.Points.Count == 0) continue;
+                var pts = m.Points.Select(p => new Point(full.X + p.X * full.Width, full.Y + p.Y * full.Height)).ToList();
+                if (m.Kind == "text")
+                {
+                    var ft = new FormattedText(m.Text ?? "", System.Globalization.CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, TextFace, Math.Max(1, m.Size * unit), new SolidColorBrush(m.Color), 1.0);
+                    dc.DrawText(ft, new Point(pts[0].X - ft.Width / 2, pts[0].Y - ft.Height / 2));
+                    continue;
+                }
+                var c = m.Color;
+                if (m.Kind == "marker") c = Color.FromArgb(110, c.R, c.G, c.B);
+                var pen = new Pen(new SolidColorBrush(c), Math.Max(0.5, m.Size * unit)) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
+                if (pts.Count == 1) { dc.DrawEllipse(pen.Brush, null, pts[0], pen.Thickness / 2, pen.Thickness / 2); continue; }
+                var g = new StreamGeometry();
+                using (var gc = g.Open()) { gc.BeginFigure(pts[0], false, false); gc.PolyLineTo(pts.Skip(1).ToList(), true, true); }
+                dc.DrawGeometry(null, pen, g);
+            }
+        }
+
         static byte B(int v) { return (byte)(v < 0 ? 0 : v > 255 ? 255 : v); }
         static int Clamp(int v, int a, int b) { return v < a ? a : v > b ? b : v; }
     }
@@ -162,9 +236,17 @@ namespace PhotoViewer
         readonly Rectangle border = new Rectangle { Stroke = Brushes.White, StrokeThickness = 1.5, IsHitTestVisible = false };
         readonly Rectangle[] handles = new Rectangle[4];
         Rect shown;                        // the picture's place on the canvas
+        bool shownCropped;                 // the shown picture is the cropped part (all tabs but Crop)
         int viewW, viewH;
         readonly Button undoBtn, redoBtn, saveBtn, copyBtn;
-        readonly Button[] tabs = new Button[3];
+        readonly Button[] tabs = new Button[4];
+        readonly MarksLayer marksLayer = new MarksLayer();
+        readonly StackPanel markPanel = new StackPanel();
+        readonly WrapPanel toolRow = new WrapPanel(), colorRow = new WrapPanel();
+        readonly TextBox markText = new TextBox { Margin = new Thickness(0, 0, 0, 6) };
+        readonly Slider markSize = new Slider { Minimum = 1, Maximum = 10, Value = 3, IsSnapToTickEnabled = true, TickFrequency = 1, Margin = new Thickness(0, 0, 0, 6) };
+        string tool = "pen"; Color ink = Color.FromRgb(0xE5, 0x39, 0x35);
+        Mark drawing;
         readonly StackPanel cropPanel = new StackPanel(), adjustPanel = new StackPanel(), filterPanel = new StackPanel();
         readonly Dictionary<string, Slider> sliders = new Dictionary<string, Slider>();
         readonly Dictionary<string, TextBlock> sliderValues = new Dictionary<string, TextBlock>();
@@ -199,8 +281,8 @@ namespace PhotoViewer
             left.Children.Add(titleText);
             bar.Children.Add(left);
             var mid = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            string[] names = { "Crop", "Adjust", "Filters" }, glyphs = { G.Crop, G.Adjust, G.Filter }, keys = { "crop", "adjust", "filter" };
-            for (int i = 0; i < 3; i++)
+            string[] names = { "Crop", "Adjust", "Filters", "Markup" }, glyphs = { G.Crop, G.Adjust, G.Filter, G.Markup }, keys = { "crop", "adjust", "filter", "markup" };
+            for (int i = 0; i < 4; i++)
             {
                 string k = keys[i];
                 tabs[i] = new Button { Style = Ui.S("Flat"), Content = Ui.IconLabel(glyphs[i], names[i]), Margin = new Thickness(2, 0, 2, 0), Tag = k };
@@ -227,6 +309,7 @@ namespace PhotoViewer
             Grid.SetRow(host, 1);
             RenderOptions.SetBitmapScalingMode(view, BitmapScalingMode.HighQuality);
             canvas.Children.Add(view);
+            canvas.Children.Add(marksLayer);
             foreach (var r in new[] { dimT, dimB, dimL, dimR }) canvas.Children.Add(r);
             canvas.Children.Add(border);
             for (int i = 0; i < 4; i++)
@@ -247,7 +330,7 @@ namespace PhotoViewer
             var side = new ScrollViewer { Background = Ui.R("Bar"), VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
             Grid.SetRow(side, 1); Grid.SetColumn(side, 1);
             var sideStack = new StackPanel { Margin = new Thickness(16) };
-            sideStack.Children.Add(cropPanel); sideStack.Children.Add(adjustPanel); sideStack.Children.Add(filterPanel);
+            sideStack.Children.Add(cropPanel); sideStack.Children.Add(adjustPanel); sideStack.Children.Add(filterPanel); sideStack.Children.Add(markPanel);
             note = new TextBlock { Foreground = Ui.R("Sub"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 18, 0, 0) };
             sideStack.Children.Add(note);
             side.Content = sideStack;
@@ -287,6 +370,62 @@ namespace PhotoViewer
             // filters
             filterPanel.Children.Add(Head("Filters"));
             filterPanel.Children.Add(filterGrid);
+
+            // markup
+            markPanel.Children.Add(Head("Draw"));
+            string[] tn = { "Pen", "Marker", "Text" }, tg = { G.Pen, G.Marker, G.TextTool }, tk = { "pen", "marker", "text" };
+            for (int i = 0; i < 3; i++)
+            {
+                string k = tk[i];
+                var b = ToolButton(tg[i], tn[i], () => SetTool(k));
+                b.Tag = k;
+                toolRow.Children.Add(b);
+            }
+            markPanel.Children.Add(toolRow);
+            markPanel.Children.Add(Head("Colour"));
+            foreach (int c in new[] { 0xE53935, 0xFB8C00, 0xFDD835, 0x43A047, 0x1E88E5, 0x8E24AA, 0xFFFFFF, 0x000000 })
+            {
+                var col = Color.FromRgb((byte)(c >> 16), (byte)(c >> 8), (byte)c);
+                var dot = new Border { Width = 24, Height = 24, CornerRadius = new CornerRadius(12), Background = new SolidColorBrush(col), BorderBrush = Ui.R("Line"), BorderThickness = new Thickness(1) };
+                var ring = new Border { Child = dot, Padding = new Thickness(2), CornerRadius = new CornerRadius(15), BorderThickness = new Thickness(2), BorderBrush = Brushes.Transparent };
+                var b = new Button { Style = Ui.S("Flat"), Content = ring, Padding = new Thickness(2), Margin = new Thickness(0, 0, 2, 2), Tag = col };
+                b.Click += (s, e) => { ink = col; MarkButtons(); };
+                colorRow.Children.Add(b);
+            }
+            markPanel.Children.Add(colorRow);
+            markPanel.Children.Add(Head("Size"));
+            markPanel.Children.Add(markSize);
+            markPanel.Children.Add(Head("Text"));
+            markPanel.Children.Add(markText);
+            markPanel.Children.Add(new TextBlock { Text = "Type it here, then click the photo where it should go.", Foreground = Ui.R("Sub"), FontSize = 12, TextWrapping = TextWrapping.Wrap });
+            var clearMarks = Ui.TextButton("Remove all markup", "CardButton", () => { if (State.HasMarks) Commit(State.NoMarks()); });
+            clearMarks.Margin = new Thickness(0, 16, 0, 0); clearMarks.HorizontalAlignment = HorizontalAlignment.Left; clearMarks.Padding = new Thickness(14, 7, 14, 7);
+            markPanel.Children.Add(clearMarks);
+            markText.GotKeyboardFocus += (s, e) => SetTool("text");
+            MarkButtons();
+        }
+
+        void SetTool(string t) { tool = t; MarkButtons(); }
+
+        void MarkButtons()
+        {
+            foreach (Button b in toolRow.Children) b.Background = (string)b.Tag == tool ? Ui.R("Hover") : Brushes.Transparent;
+            foreach (Button b in colorRow.Children) ((Border)b.Content).BorderBrush = (Color)b.Tag == ink ? Ui.R("Accent") : Brushes.Transparent;
+        }
+
+        /// The marks over the picture in the editor, drawn the same way as in the saved file.
+        sealed class MarksLayer : FrameworkElement
+        {
+            public IEnumerable<Mark> Marks = new Mark[0];
+            public Rect Full, Area;
+            public MarksLayer() { IsHitTestVisible = false; }
+            protected override void OnRender(DrawingContext dc)
+            {
+                if (Area.Width <= 0) return;
+                dc.PushClip(new RectangleGeometry(Area));
+                ImageOps.DrawMarks(dc, Marks, Full);
+                dc.Pop();
+            }
         }
 
         static TextBlock Head(string t) { return new TextBlock { Text = t, Foreground = Ui.R("Sub"), FontSize = 12, Margin = new Thickness(0, 4, 0, 10) }; }
@@ -381,6 +520,7 @@ namespace PhotoViewer
             cropPanel.Visibility = t == "crop" ? Visibility.Visible : Visibility.Collapsed;
             adjustPanel.Visibility = t == "adjust" ? Visibility.Visible : Visibility.Collapsed;
             filterPanel.Visibility = t == "filter" ? Visibility.Visible : Visibility.Collapsed;
+            markPanel.Visibility = t == "markup" ? Visibility.Visible : Visibility.Collapsed;
             foreach (var b in tabs) b.Background = (string)b.Tag == t ? Ui.R("Hover") : Brushes.Transparent;
             Render();
         }
@@ -432,7 +572,7 @@ namespace PhotoViewer
                 .ContinueWith(t =>
                 {
                     if (my != renderSerial || t.Exception != null) return;
-                    view.Source = t.Result; viewW = t.Result.PixelWidth; viewH = t.Result.PixelHeight;
+                    view.Source = t.Result; shownCropped = !cropping; viewW = t.Result.PixelWidth; viewH = t.Result.PixelHeight;
                     Layout();
                 }, TaskScheduler.FromCurrentSynchronizationContext());
         }
@@ -446,6 +586,27 @@ namespace PhotoViewer
             view.Width = w; view.Height = h;
             Canvas.SetLeft(view, shown.X); Canvas.SetTop(view, shown.Y);
             Overlay();
+            DrawMarks();
+        }
+
+        /// Where the whole turned photo is on the canvas: the picture itself while cropping, larger than it otherwise.
+        Rect FullOnCanvas
+        {
+            get
+            {
+                if (shownCropped == false) return shown;
+                var s = State; double fw = shown.Width / s.CropW, fh = shown.Height / s.CropH;
+                return new Rect(shown.X - s.CropX * fw, shown.Y - s.CropY * fh, fw, fh);
+            }
+        }
+
+        void DrawMarks()
+        {
+            var list = State.Marks.AsEnumerable();
+            if (drawing != null) list = list.Concat(new[] { drawing });
+            marksLayer.Width = canvas.ActualWidth; marksLayer.Height = canvas.ActualHeight;
+            marksLayer.Marks = list.ToList(); marksLayer.Full = FullOnCanvas; marksLayer.Area = shown;
+            marksLayer.InvalidateVisual();
         }
 
         Rect CropOnCanvas
@@ -479,8 +640,34 @@ namespace PhotoViewer
         int dragHandle = -2;   // -2 none, -1 move, 0..3 corners
         Point dragStart; EditState dragFrom;
 
+        Point ToPhoto(Point p) { var f = FullOnCanvas; return new Point((p.X - f.X) / f.Width, (p.Y - f.Y) / f.Height); }
+
+        double MarkSize { get { return tool == "text" ? markSize.Value * 0.012 : tool == "marker" ? markSize.Value * 0.01 : markSize.Value * 0.003; } }
+
         void CropDown(object sender, MouseButtonEventArgs e)
         {
+            if (tab == "markup" && viewW > 0)
+            {
+                Point at = e.GetPosition(canvas);
+                if (!shown.Contains(at)) return;
+                if (tool == "text")
+                {
+                    if (markText.Text.Trim().Length == 0) { markText.Focus(); return; }
+                    var m = new Mark { Kind = "text", Color = ink, Size = MarkSize, Text = markText.Text.Trim() };
+                    m.Points.Add(ToPhoto(at));
+                    Commit(State.WithMark(m));
+                    Focus();
+                }
+                else
+                {
+                    drawing = new Mark { Kind = tool, Color = ink, Size = MarkSize };
+                    drawing.Points.Add(ToPhoto(at));
+                    canvas.CaptureMouse();
+                    DrawMarks();
+                }
+                e.Handled = true;
+                return;
+            }
             if (tab != "crop" || viewW == 0) return;
             Point p = e.GetPosition(canvas);
             dragHandle = -2;
@@ -495,6 +682,17 @@ namespace PhotoViewer
 
         void CropMove(object sender, MouseEventArgs e)
         {
+            if (tab == "markup")
+            {
+                canvas.Cursor = shown.Contains(e.GetPosition(canvas)) ? (tool == "text" ? Cursors.IBeam : Cursors.Pen) : Cursors.Arrow;
+                if (drawing == null) return;
+                Point q = ToPhoto(e.GetPosition(canvas)), last = drawing.Points[drawing.Points.Count - 1];
+                var f = FullOnCanvas;
+                if (Math.Abs(q.X - last.X) * f.Width + Math.Abs(q.Y - last.Y) * f.Height < 1.5) return;
+                drawing.Points.Add(q);
+                DrawMarks();
+                return;
+            }
             if (dragHandle == -2) { canvas.Cursor = tab == "crop" && CropOnCanvas.Contains(e.GetPosition(canvas)) ? Cursors.SizeAll : Cursors.Arrow; return; }
             Point p = e.GetPosition(canvas);
             double dx = (p.X - dragStart.X) / shown.Width, dy = (p.Y - dragStart.Y) / shown.Height;
@@ -524,6 +722,13 @@ namespace PhotoViewer
 
         void CropUp(object sender, MouseButtonEventArgs e)
         {
+            if (drawing != null)
+            {
+                var m = drawing; drawing = null;
+                canvas.ReleaseMouseCapture();
+                Commit(State.WithMark(m));
+                return;
+            }
             if (dragHandle == -2) return;
             dragHandle = -2;
             canvas.ReleaseMouseCapture();
@@ -623,8 +828,15 @@ namespace PhotoViewer
             var full = Images.Load(src, 0, out meta, out fw, out fh);
             int w, h, ow, oh;
             byte[] px = Images.Pixels(full, out w, out h);
+            bool swap = st.Rotation % 180 != 0;
+            int turnedW = swap ? h : w, turnedH = swap ? w : h;
             px = ImageOps.Apply(px, w, h, st, true, out ow, out oh);
-            var outBmp = Images.FromPixels(px, ow, oh);
+            BitmapSource outBmp = Images.FromPixels(px, ow, oh);
+            if (st.HasMarks)
+            {
+                var crop = st.HasCrop ? ImageOps.CropRect(turnedW, turnedH, st) : new Int32Rect(0, 0, turnedW, turnedH);
+                outBmp = ImageOps.Burn(outBmp, st.Marks, turnedW, turnedH, crop);
+            }
             BitmapEncoder enc = Encoder(target);
             BitmapMetadata m = null;
             if (meta != null && enc is JpegBitmapEncoder && Formats.Kind(src) == "JPEG")

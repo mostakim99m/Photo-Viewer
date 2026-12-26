@@ -41,6 +41,7 @@ namespace PhotoViewer
             Content = root;
             AllowDrop = true;
             SourceInitialized += (o, e) => Ui.TitleBar(this);
+            Ui.NoFlash(this);
             PreviewKeyDown += OnKey;
             Drop += OnDrop;
             Closing += (o, e) => SavePlacement();

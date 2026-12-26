@@ -373,6 +373,10 @@ namespace PhotoViewer
       </ControlTemplate></Setter.Value></Setter>
     </Trigger></Style.Triggers>
   </Style>
+  <Style TargetType='ProgressBar'>
+    <Setter Property='Background' Value='Transparent'/><Setter Property='BorderBrush' Value='Transparent'/><Setter Property='BorderThickness' Value='0'/>
+    <Setter Property='Foreground' Value='{StaticResource Accent}'/>
+  </Style>
   <Style TargetType='ListBox'><Setter Property='Background' Value='Transparent'/><Setter Property='BorderThickness' Value='0'/></Style>
 </ResourceDictionary>";
             foreach (var f in typeof(Theme).GetFields())

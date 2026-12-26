@@ -87,6 +87,8 @@ namespace PhotoViewer
 
         // controls that hide while the mouse rests (setting, and full screen)
         readonly DispatcherTimer idle = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
+        Point lastMouse = new Point(-1, -1);
+        bool infoBeforeSlides;
 
         public ViewerView(MainWindow m)
         {
@@ -227,7 +229,13 @@ namespace PhotoViewer
             area.MouseLeftButtonDown += OnDown;
             area.MouseMove += OnMove;
             area.MouseLeftButtonUp += (s, e) => { dragging = false; area.ReleaseMouseCapture(); UpdateCursor(); };
-            MouseMove += (s, e) => Awake();
+            MouseMove += (s, e) =>
+            {
+                Point at = PointToScreen(e.GetPosition(this));
+                if (Math.Abs(at.X - lastMouse.X) < 2 && Math.Abs(at.Y - lastMouse.Y) < 2) return;
+                lastMouse = at;
+                Awake();
+            };
             idle.Tick += (s, e) => { idle.Stop(); if (HidesControls && !IsMouseOverControls()) SetControls(false); };
 
             FeaturesChanged();
@@ -430,7 +438,7 @@ namespace PhotoViewer
         }
 
         bool CanPan { get { Size n = Natural; return n.Width * zoom > area.ActualWidth + 1 || n.Height * zoom > area.ActualHeight + 1; } }
-        void UpdateCursor() { area.Cursor = dragging ? Cursors.SizeAll : CanPan ? Cursors.Hand : Cursors.Arrow; }
+        void UpdateCursor() { area.Cursor = dragging ? Hands.Closed : CanPan ? Hands.Open : Cursors.Arrow; }
 
         void OnWheel(object sender, MouseWheelEventArgs e)
         {
@@ -649,6 +657,8 @@ namespace PhotoViewer
         {
             if (!HasPhoto || !Program.Settings.EnableSlideshow) return;
             slideshow = true; paused = false;
+            infoBeforeSlides = infoPanel.Visibility == Visibility.Visible;
+            infoPanel.Visibility = Visibility.Collapsed;
             if (!main.IsFull) main.ToggleFullScreen();
             slideBar.Visibility = Visibility.Visible;
             SlideBarState();
@@ -664,6 +674,7 @@ namespace PhotoViewer
             slideTimer.Stop();
             slideBar.Visibility = Visibility.Collapsed;
             if (main.IsFull) main.ToggleFullScreen();
+            if (infoBeforeSlides && Program.Settings.EnableInfoPanel) infoPanel.Visibility = Visibility.Visible;
             SetControls(true);
             Program.Settings.Save();
         }
