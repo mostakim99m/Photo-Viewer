@@ -204,7 +204,7 @@ namespace PhotoViewer
                     continue;
                 }
                 var c = m.Color;
-                if (m.Kind == "marker") c = Color.FromArgb(110, c.R, c.G, c.B);
+                if (m.Kind == "marker") c = System.Windows.Media.Color.FromArgb(110, c.R, c.G, c.B);
                 var pen = new Pen(new SolidColorBrush(c), Math.Max(0.5, m.Size * unit)) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
                 if (pts.Count == 1) { dc.DrawEllipse(pen.Brush, null, pts[0], pen.Thickness / 2, pen.Thickness / 2); continue; }
                 var g = new StreamGeometry();
