@@ -89,7 +89,7 @@ namespace PhotoViewer
         readonly DispatcherTimer idle = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
         Point lastMouse = new Point(-1, -1);
         Button exitFullBtn;
-        bool infoBeforeSlides;
+        bool infoBeforeSlides, infoBeforeFull;
 
         public ViewerView(MainWindow m)
         {
@@ -560,6 +560,7 @@ namespace PhotoViewer
             bool open = infoPanel.Visibility != Visibility.Visible;
             infoPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
             Program.Settings.InfoPanelOpen = open;
+            infoBeforeFull = false;   // opened or closed by hand in full screen: kept that way after
             Program.Settings.Save();
         }
 
@@ -743,6 +744,9 @@ namespace PhotoViewer
 
         public void FullScreenChanged(bool full)
         {
+            // the details panel steps aside in full screen, as in the slideshow, and comes back after
+            if (full) { infoBeforeFull = infoPanel.Visibility == Visibility.Visible; infoPanel.Visibility = Visibility.Collapsed; }
+            else if (infoBeforeFull && Program.Settings.EnableInfoPanel) { infoPanel.Visibility = Visibility.Visible; infoBeforeFull = false; }
             fullIcon.Text = full ? G.ExitFull : G.FullScreen;
             fullBtn.ToolTip = full ? "Leave full screen (F11)" : "Full screen (F11)";
             SetControls(true);
