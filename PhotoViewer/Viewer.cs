@@ -374,6 +374,7 @@ namespace PhotoViewer
         void Fit()
         {
             fitted = true;
+            if (img.Source == null) return;   // nothing to fit (no photo open): the zoom read 56000%
             Size n = Natural;
             if (area.ActualWidth < 1 || n.Width < 1) return;
             zoom = Math.Min(area.ActualWidth / n.Width, area.ActualHeight / n.Height);
@@ -424,7 +425,7 @@ namespace PhotoViewer
             img.Height = Math.Max(1, n.Height * zoom);
             Canvas.SetLeft(img, Math.Round(ox));
             Canvas.SetTop(img, Math.Round(oy));
-            zoomText.Text = Math.Round(zoom * 100) + "%";
+            zoomText.Text = img.Source != null && HasPhoto ? Math.Round(zoom * 100) + "%" : "";
             UpdateCursor();
         }
 
