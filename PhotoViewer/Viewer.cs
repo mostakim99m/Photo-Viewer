@@ -88,6 +88,7 @@ namespace PhotoViewer
         // controls that hide while the mouse rests (setting, and full screen)
         readonly DispatcherTimer idle = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
         Point lastMouse = new Point(-1, -1);
+        Button exitFullBtn;
         bool infoBeforeSlides;
 
         public ViewerView(MainWindow m)
@@ -162,6 +163,10 @@ namespace PhotoViewer
             prevBtn.Click += (s, e) => Go(-1);
             nextBtn.Click += (s, e) => Go(1);
             photoHost.Children.Add(prevBtn); photoHost.Children.Add(nextBtn);
+            // full screen shows only this button (the toolbar stays away), like before
+            exitFullBtn = new Button { Style = Ui.S("Round"), Content = Ui.Glyph(G.ExitFull, 14), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(16), ToolTip = "Leave full screen (F11 or Esc)", Visibility = Visibility.Collapsed };
+            exitFullBtn.Click += (s, e) => { if (main.IsFull) main.ToggleFullScreen(); };
+            photoHost.Children.Add(exitFullBtn);
             photoHost.Children.Add(loading);
             middle.Children.Add(photoHost);
 
@@ -723,13 +728,15 @@ namespace PhotoViewer
             idle.Stop(); idle.Start();
         }
 
-        bool IsMouseOverControls() { return toolbar.IsMouseOver || filmHost.IsMouseOver || slideBar.IsMouseOver; }
+        bool IsMouseOverControls() { return toolbar.IsMouseOver || filmHost.IsMouseOver || slideBar.IsMouseOver || exitFullBtn.IsMouseOver; }
 
         void SetControls(bool on)
         {
-            bool showBars = on && !slideshow;
-            toolbar.Visibility = showBars || !HidesControls ? Visibility.Visible : Visibility.Collapsed;
-            filmHost.Visibility = (showBars || !HidesControls) && Program.Settings.ShowFilmstrip && photos.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+            bool fullOnly = main.IsFull && !slideshow;   // full screen: no bars, only the exit button
+            exitFullBtn.Visibility = fullOnly && on ? Visibility.Visible : Visibility.Collapsed;
+            bool showBars = on && !slideshow && !fullOnly;
+            toolbar.Visibility = showBars || (!HidesControls && !fullOnly) ? Visibility.Visible : Visibility.Collapsed;
+            filmHost.Visibility = (showBars || (!HidesControls && !fullOnly)) && Program.Settings.ShowFilmstrip && photos.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
             if (slideshow && !on) slideBar.Visibility = Visibility.Collapsed;
             prevBtn.Opacity = nextBtn.Opacity = on ? 1 : 0;
         }
@@ -751,7 +758,7 @@ namespace PhotoViewer
             if (!s.EnableInfoPanel) infoPanel.Visibility = Visibility.Collapsed;
             favBtn.Visibility = s.EnableFavorites ? Visibility.Visible : Visibility.Collapsed;
             editBtn.Visibility = s.EnableEditor ? Visibility.Visible : Visibility.Collapsed;
-            filmHost.Visibility = s.ShowFilmstrip && photos.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+            filmHost.Visibility = s.ShowFilmstrip && photos.Count > 1 && !main.IsFull ? Visibility.Visible : Visibility.Collapsed;
         }
 
         // ---------- keys ----------
