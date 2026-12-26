@@ -51,6 +51,8 @@ namespace PhotoViewer
         public EditState FlipVertical() { var s = MapMarks(p => new Point(p.X, 1 - p.Y)); s.FlipH = !FlipH; s.Rotation = Norm(Rotation + 180); s.CropY = R(1 - (CropY + CropH)); return s; }
         public EditState MapMarks(Func<Point, Point> f) { var s = Copy(); s.Marks = Marks.Select(m => m.Map(f)).ToList(); return s; }
         public EditState WithMark(Mark m) { var s = Copy(); s.Marks = new List<Mark>(Marks) { m }; return s; }
+        public EditState WithMarkAt(int i, Mark m) { var s = Copy(); s.Marks = new List<Mark>(Marks); s.Marks[i] = m; return s; }
+        public EditState WithoutMarkAt(int i) { var s = Copy(); s.Marks = new List<Mark>(Marks); s.Marks.RemoveAt(i); return s; }
         public EditState NoMarks() { var s = Copy(); s.Marks = new List<Mark>(); return s; }
         public EditState WithCrop(double x, double y, double w, double h) { var s = Copy(); s.CropX = R(x); s.CropY = R(y); s.CropW = R(w); s.CropH = R(h); return s; }
     }
@@ -189,6 +191,19 @@ namespace PhotoViewer
 
         public static readonly Typeface TextFace = new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
 
+        static FormattedText TextOf(Mark m, double unit)
+        {
+            return new FormattedText(m.Text ?? "", System.Globalization.CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, TextFace, Math.Max(1, m.Size * unit), new SolidColorBrush(m.Color), 1.0);
+        }
+
+        /// Where a text mark is, in the same space as full.
+        public static Rect TextBounds(Mark m, Rect full)
+        {
+            var ft = TextOf(m, Math.Min(full.Width, full.Height));
+            var c = new Point(full.X + m.Points[0].X * full.Width, full.Y + m.Points[0].Y * full.Height);
+            return new Rect(c.X - ft.Width / 2, c.Y - ft.Height / 2, ft.Width, ft.Height);
+        }
+
         /// Draws marks into full, the rectangle the whole turned photo takes (the same for the preview and the saved file).
         public static void DrawMarks(DrawingContext dc, IEnumerable<Mark> marks, Rect full)
         {
@@ -199,7 +214,7 @@ namespace PhotoViewer
                 var pts = m.Points.Select(p => new Point(full.X + p.X * full.Width, full.Y + p.Y * full.Height)).ToList();
                 if (m.Kind == "text")
                 {
-                    var ft = new FormattedText(m.Text ?? "", System.Globalization.CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, TextFace, Math.Max(1, m.Size * unit), new SolidColorBrush(m.Color), 1.0);
+                    var ft = TextOf(m, unit);
                     dc.DrawText(ft, new Point(pts[0].X - ft.Width / 2, pts[0].Y - ft.Height / 2));
                     continue;
                 }
@@ -247,6 +262,9 @@ namespace PhotoViewer
         readonly Slider markSize = new Slider { Minimum = 1, Maximum = 10, Value = 3, IsSnapToTickEnabled = true, TickFrequency = 1, Margin = new Thickness(0, 0, 0, 6) };
         string tool = "pen"; Color ink = Color.FromRgb(0xE5, 0x39, 0x35);
         Mark drawing;
+        int picked = -1;                   // the text being moved or corrected (index in Marks), -1 none
+        bool movingText, textMoved; Point moveFrom, moveStartAt;
+        bool fillingText;
         readonly StackPanel cropPanel = new StackPanel(), adjustPanel = new StackPanel(), filterPanel = new StackPanel();
         readonly Dictionary<string, Slider> sliders = new Dictionary<string, Slider>();
         readonly Dictionary<string, TextBlock> sliderValues = new Dictionary<string, TextBlock>();
@@ -389,7 +407,11 @@ namespace PhotoViewer
                 var dot = new Border { Width = 24, Height = 24, CornerRadius = new CornerRadius(12), Background = new SolidColorBrush(col), BorderBrush = Ui.R("Line"), BorderThickness = new Thickness(1) };
                 var ring = new Border { Child = dot, Padding = new Thickness(2), CornerRadius = new CornerRadius(15), BorderThickness = new Thickness(2), BorderBrush = Brushes.Transparent };
                 var b = new Button { Style = Ui.S("Flat"), Content = ring, Padding = new Thickness(2), Margin = new Thickness(0, 0, 2, 2), Tag = col };
-                b.Click += (s, e) => { ink = col; MarkButtons(); };
+                b.Click += (s, e) =>
+                {
+                    ink = col; MarkButtons();
+                    var pm = PickedMark; if (pm != null) { var n = pm.Map(o => o); n.Color = col; Commit(State.WithMarkAt(picked, n)); }
+                };
                 colorRow.Children.Add(b);
             }
             markPanel.Children.Add(colorRow);
@@ -397,15 +419,70 @@ namespace PhotoViewer
             markPanel.Children.Add(markSize);
             markPanel.Children.Add(Head("Text"));
             markPanel.Children.Add(markText);
-            markPanel.Children.Add(new TextBlock { Text = "Type it here, then click the photo where it should go.", Foreground = Ui.R("Sub"), FontSize = 12, TextWrapping = TextWrapping.Wrap });
+            markPanel.Children.Add(new TextBlock { Text = "Text: click the photo to add one, then type here. Drag a text to move it; click it to change its words, colour or size; Delete removes it.", Foreground = Ui.R("Sub"), FontSize = 12, TextWrapping = TextWrapping.Wrap });
             var clearMarks = Ui.TextButton("Remove all markup", "CardButton", () => { if (State.HasMarks) Commit(State.NoMarks()); });
             clearMarks.Margin = new Thickness(0, 16, 0, 0); clearMarks.HorizontalAlignment = HorizontalAlignment.Left; clearMarks.Padding = new Thickness(14, 7, 14, 7);
             markPanel.Children.Add(clearMarks);
             markText.GotKeyboardFocus += (s, e) => SetTool("text");
+            // typing changes the picked text at once; one undo step when done
+            markText.TextChanged += (s, e) =>
+            {
+                var pm = PickedMark; if (pm == null || fillingText) return;
+                var n = pm.Map(o => o); n.Text = markText.Text.Length > 0 ? markText.Text : " ";
+                live = (live ?? history[at]).WithMarkAt(picked, n);
+                DrawMarks();
+            };
+            markText.LostKeyboardFocus += (s, e) => CommitText();
+            markText.KeyDown += (s, e) =>
+            {
+                if (e.Key == System.Windows.Input.Key.Enter || e.Key == System.Windows.Input.Key.Escape) { CommitText(); Focus(); e.Handled = true; }
+            };
+            markSize.ValueChanged += (s, e) =>
+            {
+                var pm = PickedMark; if (pm == null || fillingText) return;
+                var n = pm.Map(o => o); n.Size = MarkSize;
+                live = (live ?? history[at]).WithMarkAt(picked, n);
+                DrawMarks();
+            };
+            markSize.AddHandler(Thumb.DragCompletedEvent, new DragCompletedEventHandler((s, e) => CommitText()));
+            markSize.PreviewMouseLeftButtonUp += (s, e) => CommitText();
             MarkButtons();
         }
 
-        void SetTool(string t) { tool = t; MarkButtons(); }
+        void SetTool(string t) { tool = t; if (t != "text") Pick(-1); MarkButtons(); }
+
+        Mark PickedMark
+        {
+            get { var l = State.Marks; return picked >= 0 && picked < l.Count && l[picked].Kind == "text" ? l[picked] : null; }
+        }
+
+        /// Picks a text to move or correct, or none: the panel shows its words, colour and size.
+        void Pick(int i)
+        {
+            CommitText();
+            picked = i;
+            var m = PickedMark;
+            fillingText = true;
+            if (m != null)
+            {
+                markText.Text = m.Text.Trim();
+                ink = m.Color;
+                markSize.Value = Math.Max(1, Math.Min(10, Math.Round(m.Size / 0.02)));
+            }
+            else markText.Text = "";
+            fillingText = false;
+            MarkButtons(); DrawMarks();
+        }
+
+        void CommitText() { if (live != null && tab == "markup") CommitLive(); }
+
+        int TextAt(Point p)
+        {
+            var f = FullOnCanvas; var l = State.Marks;
+            for (int i = l.Count - 1; i >= 0; i--)
+                if (l[i].Kind == "text") { var r = ImageOps.TextBounds(l[i], f); r.Inflate(6, 4); if (r.Contains(p)) return i; }
+            return -1;
+        }
 
         void MarkButtons()
         {
@@ -417,13 +494,19 @@ namespace PhotoViewer
         sealed class MarksLayer : FrameworkElement
         {
             public IEnumerable<Mark> Marks = new Mark[0];
-            public Rect Full, Area;
+            public Rect Full, Area, Picked = Rect.Empty;
             public MarksLayer() { IsHitTestVisible = false; }
             protected override void OnRender(DrawingContext dc)
             {
                 if (Area.Width <= 0) return;
                 dc.PushClip(new RectangleGeometry(Area));
                 ImageOps.DrawMarks(dc, Marks, Full);
+                if (!Picked.IsEmpty)
+                {
+                    var r = Picked; r.Inflate(6, 4);
+                    dc.DrawRectangle(null, new Pen(Brushes.Black, 3), r);
+                    dc.DrawRectangle(null, new Pen(Brushes.White, 1.5) { DashStyle = DashStyles.Dash }, r);
+                }
                 dc.Pop();
             }
         }
@@ -488,6 +571,7 @@ namespace PhotoViewer
             path = file;
             titleText.Text = "Edit \u00B7 " + System.IO.Path.GetFileName(file);
             history.Clear(); history.Add(new EditState()); at = 0; live = null; aspect = 0;
+            picked = -1; drawing = null; movingText = false; fillingText = true; markText.Text = ""; fillingText = false;
             basePx = null; view.Source = null;
             busy.Visibility = Visibility.Visible;
             bool canSaveOver = Encoder(file) != null;
@@ -516,6 +600,7 @@ namespace PhotoViewer
 
         void SetTab(string t)
         {
+            if (tab == "markup" && t != "markup") { CommitText(); picked = -1; markText.Text = ""; }
             tab = t;
             cropPanel.Visibility = t == "crop" ? Visibility.Visible : Visibility.Collapsed;
             adjustPanel.Visibility = t == "adjust" ? Visibility.Visible : Visibility.Collapsed;
@@ -534,11 +619,12 @@ namespace PhotoViewer
             history.Add(s);
             at = history.Count - 1;
             Render(); Buttons(); SyncSliders();
+            if (picked >= 0 && PickedMark == null) picked = -1;
         }
 
         void CommitLive() { if (live != null) Commit(live); }
-        void Undo() { if (at > 0) { at--; live = null; Render(); Buttons(); SyncSliders(); } }
-        void Redo() { if (at < history.Count - 1) { at++; live = null; Render(); Buttons(); SyncSliders(); } }
+        void Undo() { if (at > 0) { at--; live = null; picked = -1; markText.Text = ""; Render(); Buttons(); SyncSliders(); } }
+        void Redo() { if (at < history.Count - 1) { at++; live = null; picked = -1; markText.Text = ""; Render(); Buttons(); SyncSliders(); } }
 
         void Buttons()
         {
@@ -606,6 +692,8 @@ namespace PhotoViewer
             if (drawing != null) list = list.Concat(new[] { drawing });
             marksLayer.Width = canvas.ActualWidth; marksLayer.Height = canvas.ActualHeight;
             marksLayer.Marks = list.ToList(); marksLayer.Full = FullOnCanvas; marksLayer.Area = shown;
+            var pm = tab == "markup" ? PickedMark : null;
+            marksLayer.Picked = pm != null ? ImageOps.TextBounds(pm, FullOnCanvas) : Rect.Empty;
             marksLayer.InvalidateVisual();
         }
 
@@ -642,7 +730,7 @@ namespace PhotoViewer
 
         Point ToPhoto(Point p) { var f = FullOnCanvas; return new Point((p.X - f.X) / f.Width, (p.Y - f.Y) / f.Height); }
 
-        double MarkSize { get { return tool == "text" ? markSize.Value * 0.012 : tool == "marker" ? markSize.Value * 0.01 : markSize.Value * 0.003; } }
+        double MarkSize { get { return tool == "text" ? markSize.Value * 0.02 : tool == "marker" ? markSize.Value * 0.01 : markSize.Value * 0.003; } }
 
         void CropDown(object sender, MouseButtonEventArgs e)
         {
@@ -650,13 +738,28 @@ namespace PhotoViewer
             {
                 Point at = e.GetPosition(canvas);
                 if (!shown.Contains(at)) return;
-                if (tool == "text")
+                int hit = TextAt(at);
+                if (hit >= 0)
                 {
-                    if (markText.Text.Trim().Length == 0) { markText.Focus(); return; }
-                    var m = new Mark { Kind = "text", Color = ink, Size = MarkSize, Text = markText.Text.Trim() };
-                    m.Points.Add(ToPhoto(at));
-                    Commit(State.WithMark(m));
-                    Focus();
+                    // a text: pick it, and drag to move it
+                    if (tool != "text") { tool = "text"; MarkButtons(); }
+                    if (hit != picked) Pick(hit); else CommitText();
+                    movingText = true; textMoved = false; moveFrom = at; moveStartAt = State.Marks[hit].Points[0];
+                    canvas.CaptureMouse();
+                }
+                else if (tool == "text")
+                {
+                    if (picked >= 0) { Pick(-1); Focus(); }   // a click beside the text lets it go
+                    else
+                    {
+                        // a new text where clicked; the box is ready for its words
+                        string words = markText.Text.Trim().Length > 0 ? markText.Text.Trim() : "Text";
+                        var m = new Mark { Kind = "text", Color = ink, Size = MarkSize, Text = words };
+                        m.Points.Add(ToPhoto(at));
+                        Commit(State.WithMark(m));
+                        Pick(State.Marks.Count - 1);
+                        markText.Focus(); markText.SelectAll();
+                    }
                 }
                 else
                 {
@@ -684,7 +787,20 @@ namespace PhotoViewer
         {
             if (tab == "markup")
             {
-                canvas.Cursor = shown.Contains(e.GetPosition(canvas)) ? (tool == "text" ? Cursors.IBeam : Cursors.Pen) : Cursors.Arrow;
+                Point mp = e.GetPosition(canvas);
+                if (movingText)
+                {
+                    var m = PickedMark; if (m == null) return;
+                    var f0 = FullOnCanvas;
+                    double nx = moveStartAt.X + (mp.X - moveFrom.X) / f0.Width, ny = moveStartAt.Y + (mp.Y - moveFrom.Y) / f0.Height;
+                    if (!textMoved && Math.Abs(mp.X - moveFrom.X) + Math.Abs(mp.Y - moveFrom.Y) < 3) return;
+                    textMoved = true;
+                    var n = m.Map(o => new Point(nx, ny));
+                    live = history[at].WithMarkAt(picked, n);
+                    DrawMarks();
+                    return;
+                }
+                canvas.Cursor = !shown.Contains(mp) ? Cursors.Arrow : TextAt(mp) >= 0 ? Cursors.SizeAll : tool == "text" ? Cursors.IBeam : Cursors.Pen;
                 if (drawing == null) return;
                 Point q = ToPhoto(e.GetPosition(canvas)), last = drawing.Points[drawing.Points.Count - 1];
                 var f = FullOnCanvas;
@@ -722,6 +838,13 @@ namespace PhotoViewer
 
         void CropUp(object sender, MouseButtonEventArgs e)
         {
+            if (movingText)
+            {
+                movingText = false;
+                canvas.ReleaseMouseCapture();
+                if (textMoved) CommitLive();
+                return;
+            }
             if (drawing != null)
             {
                 var m = drawing; drawing = null;
@@ -884,7 +1007,10 @@ namespace PhotoViewer
         {
             var mod = Keyboard.Modifiers;
             e.Handled = true;
-            if (e.Key == System.Windows.Input.Key.Escape) Cancel();
+            if (e.Key == System.Windows.Input.Key.Escape && markText.IsKeyboardFocusWithin) { CommitText(); Focus(); }
+            else if (e.Key == System.Windows.Input.Key.Escape && PickedMark != null && tab == "markup") Pick(-1);
+            else if (e.Key == System.Windows.Input.Key.Escape) Cancel();
+            else if (e.Key == System.Windows.Input.Key.Delete && tab == "markup" && PickedMark != null) { CommitText(); int i = picked; picked = -1; markText.Text = ""; Commit(State.WithoutMarkAt(i)); }
             else if (mod == ModifierKeys.Control && e.Key == System.Windows.Input.Key.Z) Undo();
             else if (mod == ModifierKeys.Control && e.Key == System.Windows.Input.Key.Y) Redo();
             else if (mod == ModifierKeys.Control && e.Key == System.Windows.Input.Key.R) Commit(State.RotateRight());
