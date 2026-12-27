@@ -1,7 +1,7 @@
 # Photo Viewer - build for Windows on GitHub Actions
 #
 # Runs on a real Windows machine and produces:
-#   PhotoViewerSetup-x.y.exe       (Inno Setup installer: just me, no admin - or all users)
+#   PhotoViewerSetup-x.y.exe       (NSIS installer, for the current user, no admin rights)
 #   PhotoViewer-Portable-x.y.zip   (unzip anywhere and run PhotoViewer.exe)
 #
 # How to start a build:
@@ -107,24 +107,25 @@ jobs:
           Copy-Item installer\portable\register-open-with.bat, installer\portable\README.txt dist\portable\PhotoViewer\
           Compress-Archive -Path dist\portable\PhotoViewer -DestinationPath "dist\PhotoViewer-Portable-$v.zip" -CompressionLevel Optimal
 
-      - name: Make the installer (Inno Setup)
+      - name: Make the installer (NSIS, like the other apps)
         run: |
-          $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
-          if (-not $iscc) {
-            choco install innosetup -y --no-progress
-            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          }
-          & $iscc /Qp "/DAppVersion=${{ steps.ver.outputs.version }}" installer\PhotoViewer.iss
+          $v = "${{ steps.ver.outputs.version }}"
+          $makensis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (-not (Test-Path $makensis)) { choco install nsis -y --no-progress; $makensis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe" }
+          $vi = @($v.Split('.')) + @('0','0','0','0') | Select-Object -First 4
+          & $makensis /V2 "/DVERSION=$v" "/DVIVERSION=$($vi -join '.')" installer\PhotoViewer.nsi
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: Test the installer on this clean Windows (then starts the app, also with a photo)
         run: |
           $setup = Get-ChildItem dist\PhotoViewerSetup-*.exe | Select-Object -First 1
-          $p = Start-Process $setup.FullName -ArgumentList "/VERYSILENT", "/CURRENTUSER", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=setup.log" -PassThru -Wait
-          Get-Content setup.log -Tail 15
+          $p = Start-Process $setup.FullName -ArgumentList "/S" -PassThru -Wait
           if ($p.ExitCode -ne 0) { Write-Error "Setup failed with code $($p.ExitCode)"; exit 1 }
           $exe = "$env:LOCALAPPDATA\Programs\Photo Viewer\PhotoViewer.exe"
           if (-not (Test-Path $exe)) { Write-Error "Not installed at $exe"; exit 1 }
+          $ow = Get-ItemProperty "HKCU:\Software\Classes\.jpg\OpenWithProgids" -ErrorAction SilentlyContinue
+          if (-not $ow -or $null -eq $ow."PhotoViewer.Image") { Write-Error "not added to Open with for .jpg"; exit 1 }
+          if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Photo Viewer.lnk")) { Write-Error "no Start menu shortcut"; exit 1 }
           # a test photo: the viewer opens it, then the gallery opens without one
           Add-Type -AssemblyName System.Drawing
           $bmp = New-Object System.Drawing.Bitmap 1200, 800
@@ -171,7 +172,7 @@ jobs:
           body: |
             A fast photo viewer for Windows with a gallery, editor, slideshow and photo details.
 
-            - **PhotoViewerSetup-${{ steps.ver.outputs.version }}.exe** — installer (just for you without admin rights, or for all users). Adds Photo Viewer to "Open with" and Default apps.
+            - **PhotoViewerSetup-${{ steps.ver.outputs.version }}.exe** — installer (no admin rights needed). Adds Photo Viewer to "Open with" and Default apps.
             - **PhotoViewer-Portable-${{ steps.ver.outputs.version }}.zip** — unzip anywhere and run `PhotoViewer\PhotoViewer.exe`; `register-open-with.bat` adds it to "Open with".
 
             Windows 10 / 11. Nothing else to install: it uses the .NET Framework 4.8 that is part of Windows.

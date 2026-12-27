@@ -19,7 +19,7 @@ Get the latest version from **[Releases](https://github.com/mostakim99m/Photo-Vi
 
 | File | Description |
 |---|---|
-| `PhotoViewerSetup-x.y.exe` | Installer — just for you, or for all users |
+| `PhotoViewerSetup-x.y.exe` | Installer — no admin rights needed |
 | `PhotoViewer-Portable-x.y.zip` | Portable — unzip and run `PhotoViewer.exe`; `register-open-with.bat` adds it to *Open with* |
 
 Runs on Windows 10 and 11 with nothing else to install. For HEIC, WebP, AVIF or RAW photos, add the free HEIF/HEVC, WebP, AV1 or Raw Image extensions from the Microsoft Store.
@@ -28,7 +28,7 @@ Runs on Windows 10 and 11 with nothing else to install. For HEIC, WebP, AVIF or 
 
 ## Getting started
 
-1. Install Photo Viewer (just for you, or for all users).
+1. Install Photo Viewer.
 2. Right-click a photo › **Open with › Photo Viewer › Always** to make it the default.
 
 ## Building
