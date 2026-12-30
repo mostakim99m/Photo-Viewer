@@ -14,4 +14,4 @@ HEIC, WebP, AVIF and RAW photos open when their free Windows extensions are
 installed from the Microsoft Store (HEIF/HEVC, WebP, AV1, Raw Image Extension).
 
 Windows SmartScreen may warn because the app is not code-signed: More info > Run anyway.
-Developed by Md Mostakim Alam
+Developed by Mostakim Alam

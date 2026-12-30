@@ -13,7 +13,7 @@
 #
 # The version comes from the VERSION file (two parts: 1.5, 1.6 ... 1.9, 2.0).
 # Built with the C# compiler that ships with Windows (.NET Framework 4.8, already in Windows 10/11): build.bat.
-# Developed by Md Mostakim Alam
+# Developed by Mostakim Alam
 
 name: Build Windows
 
